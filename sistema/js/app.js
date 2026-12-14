@@ -5,7 +5,7 @@ import { esc, icon, toast, msgErro, hoje } from './util.js';
 import * as P from './pages.js';
 
 const MENU = [
-  ['Visão geral', [['inicio', 'Início', 'home']]],
+  ['Visão geral', [['inicio', 'Início', 'home'], ['agenda', 'Agenda', 'calendar']]],
   ['Jurídico', [['operacional', 'Operacional', 'gavel'], ['publicacoes', 'Publicações', 'news'], ['emails', 'E-mails', 'receipt']]],
   ['Clientes', [['clientes', 'Clientes', 'users'], ['aniversarios', 'Aniversários', 'cake']]],
   ['Financeiro', [['cobrancas', 'Cobranças', 'money'], ['financeiro', 'Receitas e despesas', 'chart']]],
@@ -14,7 +14,7 @@ const MENU = [
 ];
 const TITULOS = Object.fromEntries(MENU.flatMap(([, it]) => it.map(([k, l]) => [k, l])));
 const ROTAS = {
-  inicio: P.inicio, operacional: (el, ctx) => P.quadro(el, ctx, 'operacional'), administrativo: (el, ctx) => P.quadro(el, ctx, 'administrativo'),
+  inicio: P.inicio, agenda: P.agenda, operacional: (el, ctx) => P.quadro(el, ctx, 'operacional'), administrativo: (el, ctx) => P.quadro(el, ctx, 'administrativo'),
   publicacoes: P.publicacoes, emails: P.emails, clientes: P.clientes, aniversarios: P.aniversarios,
   cobrancas: P.cobrancas, financeiro: P.financeiro, comercial: P.comercial, painel: P.painel, config: P.configuracoes,
 };

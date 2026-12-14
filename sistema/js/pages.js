@@ -122,6 +122,7 @@ export async function quadro(el, ctx, setor, { titulo = '', embutido = false } =
   let lista = todas.filter((t) => t.setor === setor);
   if (f.q) { const q = f.q.toLowerCase(); lista = lista.filter((t) => `${t.titulo} ${t.descricao || ''} ${t.processo_numero || ''}`.toLowerCase().includes(q)); }
   if (f.resp) lista = lista.filter((t) => (f.resp === '-' ? !t.responsavel : t.responsavel === f.resp));
+  if (f.so === 'minhas') lista = lista.filter((t) => t.responsavel === ctx.me.user_id);
   if (f.so === 'prazo') lista = lista.filter((t) => t.prazo_final);
   if (f.so === 'urg') lista = lista.filter((t) => t.prioridade !== 'normal');
   const ordem = (a, b) => {
@@ -146,7 +147,7 @@ export async function quadro(el, ctx, setor, { titulo = '', embutido = false } =
     <div class="toolbar">
       <input class="search" type="search" placeholder="Buscar por cliente, assunto ou nº do processo" value="${esc(f.q)}" data-f="q" aria-label="Buscar">
       <select class="f" data-f="resp" aria-label="Responsável"><option value="">Todos os responsáveis</option><option value="-"${f.resp === '-' ? ' selected' : ''}>Sem responsável</option>${ctx.membros.map((m) => `<option value="${m.user_id}"${f.resp === m.user_id ? ' selected' : ''}>${esc(m.nome)}</option>`).join('')}</select>
-      <div class="seg" role="group">${[['', 'Todas'], ['prazo', 'Com prazo'], ['urg', 'Alta/urgente']].map(([v, l]) => `<button data-so="${v}" class="${f.so === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="seg" role="group">${[['', 'Todas'], ['minhas', 'Minhas'], ['prazo', 'Com prazo'], ['urg', 'Alta/urgente']].map(([v, l]) => `<button data-so="${v}" class="${f.so === v ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span class="sp"></span><button class="btn primary" data-act="nova">${icon('plus')} Nova tarefa</button>
     </div>
     <div class="board">${cols}</div>
@@ -655,6 +656,112 @@ export async function emails(el, ctx) {
       const l = await editarLead(ctx, { nome: m.remetente || '', origem: 'E-mail', observacoes: `${m.assunto || ''}\n${m.resumo || ''}`.trim() }, cli);
       if (l && l !== 'deleted') { await tentar(() => db.atualizar('emails', m.id, { situacao: 'tratado', lead_id: l.id })); emails(el, ctx); }
     }
+  };
+}
+
+// =====================================================================
+// AGENDA (prazos, audiências, cobranças, aniversários e retornos do CRM)
+// =====================================================================
+const agendaEstado = { mes: null, resp: '', ver: 'mes', tipos: { tarefa: true, cobranca: true, aniversario: true, crm: true } };
+export async function agenda(el, ctx) {
+  const h = hoje();
+  agendaEstado.mes ||= h.slice(0, 7);
+  const st = agendaEstado;
+  const [tar, cob, cli, leads] = await Promise.all([db.listar('tarefas'), db.listar('cobrancas'), db.listar('clientes'), db.listar('leads')]);
+  const cliMap = Object.fromEntries(cli.map((c) => [c.id, c]));
+  const [ano, mes] = st.mes.split('-').map(Number);
+  const ini = `${st.mes}-01`;
+  const ultimo = new Date(ano, mes, 0).getDate();
+  const fimMes = `${st.mes}-${String(ultimo).padStart(2, '0')}`;
+  const deAte = st.ver === 'mes' ? [addDias(ini, -7), addDias(fimMes, 7)] : [h, addDias(h, 45)];
+  const dentro = (d) => d && d >= deAte[0] && d <= deAte[1];
+
+  // Monta os eventos
+  const ev = [];
+  if (st.tipos.tarefa) for (const t of tar) {
+    if (!t.prazo_final || !dentro(t.prazo_final)) continue;
+    if (st.resp && (st.resp === '-' ? t.responsavel : t.responsavel !== st.resp)) continue;
+    const venc = t.situacao !== 'concluida' && t.prazo_final < h;
+    ev.push({ data: t.prazo_final, hora: t.prazo_hora ? String(t.prazo_hora).slice(0, 5) : '', tipo: 'tarefa', id: t.id,
+      cls: t.situacao === 'concluida' ? 'ok' : venc ? 'bad' : t.tipo === 'audiencia' ? 'acc' : t.prioridade !== 'normal' ? 'warn' : 'info',
+      txt: `${t.tipo === 'audiencia' ? 'Audiência: ' : ''}${t.titulo}`, sub: t.descricao || '', resp: t.responsavel, feito: t.situacao === 'concluida' });
+  }
+  if (st.tipos.cobranca && !st.resp) for (const c of cob) {
+    if (c.pago_em || !dentro(c.vencimento)) continue;
+    ev.push({ data: c.vencimento, tipo: 'cobranca', id: c.id, cls: c.vencimento < h ? 'bad' : 'ok', txt: `Cobrança: ${(cliMap[c.cliente_id] || {}).nome || ''}`, sub: `${c.descricao} · ${brl(c.valor)}` });
+  }
+  if (st.tipos.aniversario && !st.resp) for (const c of cli) {
+    if (!c.ativo || !c.data_nascimento) continue;
+    for (const a of [ano - 1, ano, ano + 1]) {
+      const d = `${a}-${c.data_nascimento.slice(5, 10)}`;
+      if (dentro(d)) ev.push({ data: d, tipo: 'aniversario', id: c.id, cls: 'acc', txt: `Aniversário: ${c.nome}`, sub: '' });
+    }
+  }
+  if (st.tipos.crm) for (const l of leads) {
+    if (!l.proximo_contato || ['fechado', 'perdido'].includes(l.etapa) || !dentro(l.proximo_contato)) continue;
+    if (st.resp && (st.resp === '-' ? l.responsavel : l.responsavel !== st.resp)) continue;
+    ev.push({ data: l.proximo_contato, tipo: 'crm', id: l.id, cls: 'info', txt: `Retorno: ${l.nome}`, sub: l.area || '', resp: l.responsavel });
+  }
+  ev.sort((a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99')));
+  const porDia = {};
+  ev.forEach((e) => (porDia[e.data] ||= []).push(e));
+  const chip = (e, curto) => `<button class="ev badge ${e.cls}" data-tipo="${e.tipo}" data-id="${e.id}" title="${esc(e.txt + (e.sub ? ' — ' + e.sub : ''))}"${e.feito ? ' style="text-decoration:line-through;opacity:.7"' : ''}>${e.hora ? esc(e.hora) + ' ' : ''}${esc(curto ? e.txt.slice(0, 34) : e.txt)}${e.resp && !curto ? ` · ${esc(ctx.nomeMembro(e.resp))}` : ''}</button>`;
+
+  let corpo;
+  if (st.ver === 'mes') {
+    const dow = (new Date(ano, mes - 1, 1).getDay() + 6) % 7; // segunda = 0
+    const cel = [];
+    const total = Math.ceil((dow + ultimo) / 7) * 7;
+    for (let i = 0; i < total; i++) {
+      const d = addDias(ini, i - dow);
+      const fora = d.slice(0, 7) !== st.mes;
+      const lista = porDia[d] || [];
+      cel.push(`<div class="dia${fora ? ' fora' : ''}${d === h ? ' hoje' : ''}" data-dia="${d}"><div class="dn">${Number(d.slice(8))}</div>
+        ${lista.slice(0, 4).map((e) => chip(e, true)).join('')}${lista.length > 4 ? `<button class="mais small" data-dia-lista="${d}">+${lista.length - 4} mais</button>` : ''}</div>`);
+    }
+    corpo = `<div class="cal"><div class="cab">${['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((d) => `<div>${d}</div>`).join('')}</div><div class="grade">${cel.join('')}</div></div>`;
+  } else {
+    const dias = Object.keys(porDia).sort();
+    corpo = card('Próximos 45 dias', dias.length ? `<div class="list">${dias.map((d) => `<div class="li"><div style="min-width:92px"><b>${dataBR(d).slice(0, 5)}</b><div class="small muted">${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][new Date(d + 'T12:00').getDay()]}${d === h ? ' · hoje' : ''}</div></div>
+      <div class="grow" style="display:grid;gap:6px">${porDia[d].map((e) => `<div>${chip(e, false)}${e.sub ? `<div class="small muted">${esc(e.sub)}</div>` : ''}</div>`).join('')}</div></div>`).join('')}</div>` : vazio('Nada agendado nos próximos 45 dias.'));
+  }
+
+  el.innerHTML = `
+  <div class="toolbar">
+    <div class="seg"><button data-m="-1" aria-label="Mês anterior" ${st.ver !== 'mes' ? 'disabled' : ''}>‹</button><button class="on" style="min-width:120px">${st.ver === 'mes' ? mesAno(ini) : 'Próximos dias'}</button><button data-m="1" aria-label="Próximo mês" ${st.ver !== 'mes' ? 'disabled' : ''}>›</button></div>
+    <button class="btn sm" data-hoje>Hoje</button>
+    <div class="seg">${[['mes', 'Mês'], ['lista', 'Lista']].map(([v, l]) => `<button data-ver="${v}" class="${st.ver === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <select class="f" data-f="resp" aria-label="Responsável"><option value="">Todos</option><option value="${ctx.me.user_id}"${st.resp === ctx.me.user_id ? ' selected' : ''}>Só as minhas</option>${ctx.membros.filter((m) => m.user_id !== ctx.me.user_id).map((m) => `<option value="${m.user_id}"${st.resp === m.user_id ? ' selected' : ''}>${esc(m.nome)}</option>`).join('')}<option value="-"${st.resp === '-' ? ' selected' : ''}>Sem responsável</option></select>
+    <span class="sp"></span>
+    ${[['tarefa', 'Prazos e tarefas'], ['cobranca', 'Cobranças'], ['aniversario', 'Aniversários'], ['crm', 'Retornos CRM']].map(([k, l]) => `<label class="small"><input type="checkbox" data-t="${k}"${st.tipos[k] ? ' checked' : ''}> ${l}</label>`).join('')}
+    <button class="btn primary" data-nova>${icon('plus')} Novo compromisso</button>
+  </div>
+  ${corpo}
+  <p class="small muted" style="margin:0">Clique num dia vazio para criar um compromisso nessa data. Clique num item para abrir. Cobranças e aniversários aparecem só no filtro "Todos".</p>`;
+
+  const re = () => agenda(el, ctx);
+  el.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { st.mes = addMeses(`${st.mes}-01`, Number(b.dataset.m)).slice(0, 7); re(); }));
+  el.querySelector('[data-hoje]').onclick = () => { st.mes = h.slice(0, 7); re(); };
+  el.querySelectorAll('[data-ver]').forEach((b) => (b.onclick = () => { st.ver = b.dataset.ver; re(); }));
+  el.querySelector('[data-f=resp]').onchange = (e) => { st.resp = e.target.value; re(); };
+  el.querySelectorAll('[data-t]').forEach((c) => (c.onchange = () => { st.tipos[c.dataset.t] = c.checked; re(); }));
+  const novo = async (data) => { if (await editarTarefa(ctx, { setor: 'operacional', prazo_final: data || h, prazo_conferido: true, responsavel: ctx.me.user_id }, cli)) re(); };
+  el.querySelector('[data-nova]').onclick = () => novo();
+  el.onclick = async (e) => {
+    const b = e.target.closest('.ev');
+    if (b) {
+      e.stopPropagation();
+      const { tipo, id } = b.dataset;
+      if (tipo === 'tarefa' && await editarTarefa(ctx, tar.find((t) => t.id === id), cli)) re();
+      if (tipo === 'cobranca') location.hash = `#/cobrancas?c=${(cob.find((c) => c.id === id) || {}).cliente_id || ''}`;
+      if (tipo === 'aniversario') location.hash = '#/aniversarios';
+      if (tipo === 'crm') location.hash = '#/comercial';
+      return;
+    }
+    const m = e.target.closest('[data-dia-lista]');
+    if (m) { st.ver = 'lista'; re(); return; }
+    const d = e.target.closest('.dia');
+    if (d && !d.classList.contains('fora')) novo(d.dataset.dia);
   };
 }
 

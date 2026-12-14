@@ -137,6 +137,23 @@ table.t tr.click:hover td { background: var(--panel-2); }
 .li .msg { font-size: 13px; color: var(--muted); margin-top: 4px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
 .li .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
+/* ---------- Agenda ---------- */
+.cal { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+.cal .cab, .cal .grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal .cab div { padding: 8px 10px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.cal .dia { min-height: 112px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; min-width: 0; }
+.cal .dia:nth-child(7n) { border-right: 0; }
+.cal .dia:hover { background: var(--panel-2); }
+.cal .dia.fora { background: var(--bg); cursor: default; }
+.cal .dia.fora .dn { color: var(--line); }
+.cal .dia .dn { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.cal .dia.hoje .dn { background: var(--accent); color: #fff; border-radius: 999px; width: 24px; height: 24px; display: grid; place-items: center; }
+.ev { border: 0; cursor: pointer; text-align: left; font: inherit; font-size: 11.5px; font-weight: 600; border-radius: 6px; padding: 2px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; max-width: 100%; }
+.ev:hover { filter: brightness(.95); }
+.mais { border: 0; background: none; color: var(--accent); cursor: pointer; text-align: left; padding: 0 4px; font-weight: 600; }
+.seg button[disabled] { opacity: .35; cursor: default; }
+@media (max-width: 900px) { .cal .dia { min-height: 70px; padding: 3px; } .cal .ev { font-size: 10px; padding: 1px 3px; } }
+
 /* ---------- Pipeline CRM ---------- */
 .pipe { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 10px; overflow-x: auto; }
 

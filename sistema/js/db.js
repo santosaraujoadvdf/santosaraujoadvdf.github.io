@@ -6,7 +6,8 @@ let supa = null;
 export let modo = 'demo';
 
 export async function iniciar() {
-  if (CONFIG.supabaseUrl && CONFIG.supabaseAnonKey) {
+  const forcarDemo = new URLSearchParams(location.search).has('demo');
+  if (CONFIG.supabaseUrl && CONFIG.supabaseAnonKey && !forcarDemo) {
     const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
     supa = createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } });
     modo = 'supabase';
