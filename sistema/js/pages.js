@@ -623,18 +623,19 @@ export async function publicacoes(el, ctx) {
 // E-MAILS (Gmail do escritório)
 // =====================================================================
 let filtroEm = 'novo';
+const linkGmail = (ctx, destino) => `https://mail.google.com/mail/${ctx.cfg.gmail_conta ? '?authuser=' + encodeURIComponent(ctx.cfg.gmail_conta) : ''}${destino}`;
 export async function emails(el, ctx) {
   const [ems, cli] = await Promise.all([db.listar('emails', { ordem: 'recebido_em', asc: false }), db.listar('clientes')]);
   const cliMap = Object.fromEntries(cli.map((c) => [c.id, c.nome]));
   const lista = ems.filter((m) => filtroEm === 'todos' || m.situacao === filtroEm);
   el.innerHTML = `
   <div class="toolbar"><div class="seg">${[['novo', 'Para tratar'], ['tratado', 'Tratados'], ['ignorado', 'Ignorados'], ['todos', 'Todos']].map(([v, l]) => `<button data-f="${v}" class="${filtroEm === v ? 'on' : ''}">${l} ${v === 'novo' ? `(${ems.filter((m) => m.situacao === 'novo').length})` : ''}</button>`).join('')}</div>
-    <span class="sp"></span><a class="btn" href="https://mail.google.com/" target="_blank" rel="noopener">Abrir o Gmail</a></div>
+    <span class="sp"></span><a class="btn" href="${esc(linkGmail(ctx, '#inbox'))}" target="_blank" rel="noopener">Abrir o Gmail</a></div>
   ${card('E-mails recebidos', lista.length ? `<div class="list">${lista.map((m) => `
     <div class="li"><div class="grow"><div class="ttl">${esc(m.assunto || '(sem assunto)')} <span class="badge ${m.categoria === 'intimacao' ? 'bad' : m.categoria === 'financeiro' ? 'ok' : m.categoria === 'comercial' ? 'acc' : 'info'}">${esc(rot(CAT_EMAIL, m.categoria))}</span></div>
       <div class="small muted">${esc(m.remetente || '')} · ${m.recebido_em ? new Date(m.recebido_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}${m.cliente_id ? ' · cliente: ' + esc(cliMap[m.cliente_id] || '') : ''}</div>
       ${m.resumo ? `<div class="msg">${esc(m.resumo)}</div>` : ''}
-      <div class="acts"><a class="btn sm" href="https://mail.google.com/mail/u/0/#all/${encodeURIComponent(m.gmail_id)}" target="_blank" rel="noopener">Abrir no Gmail</a>
+      <div class="acts"><a class="btn sm" href="${esc(linkGmail(ctx, '#all/' + encodeURIComponent(m.gmail_id)))}" target="_blank" rel="noopener">Abrir no Gmail</a>
         ${m.situacao === 'novo' ? `<button class="btn sm primary" data-act="tarefa" data-id="${m.id}">Criar tarefa</button>${m.categoria === 'comercial' ? `<button class="btn sm" data-act="lead" data-id="${m.id}">Levar para o CRM</button>` : ''}<button class="btn sm" data-act="tratado" data-id="${m.id}">${icon('check')} Tratado</button><button class="btn ghost sm" data-act="ignorar" data-id="${m.id}">Ignorar</button>` : `<button class="btn ghost sm" data-act="reabrir" data-id="${m.id}">Reabrir</button>`}
       </div></div></div>`).join('')}</div>` : `<div class="placeholder"><h2>${ems.length ? 'Nada neste filtro' : 'Ainda não há e-mails importados'}</h2>
       ${ems.length ? '' : `<p class="muted">Quando a integração com o Gmail do escritório estiver ligada, a rotina diária lê a caixa de entrada (sem apagar, responder nem marcar nada) e traz para cá:</p>
