@@ -3,18 +3,19 @@ import * as db from './db.js';
 import { CONFIG } from './config.js';
 import { esc, icon, toast, msgErro, hoje } from './util.js';
 import * as P from './pages.js';
+import * as I from './insights.js';
 
 const MENU = [
-  ['Visão geral', [['inicio', 'Início', 'home'], ['agenda', 'Agenda', 'calendar']]],
+  ['Visão geral', [['inicio', 'Início', 'home'], ['agenda', 'Agenda', 'calendar'], ['diagnostico', 'Diagnóstico', 'bulb']]],
   ['Jurídico', [['operacional', 'Operacional', 'gavel'], ['publicacoes', 'Publicações', 'news'], ['emails', 'E-mails', 'receipt']]],
   ['Clientes', [['clientes', 'Clientes', 'users'], ['aniversarios', 'Aniversários', 'cake']]],
   ['Financeiro', [['cobrancas', 'Cobranças', 'money'], ['financeiro', 'Receitas e despesas', 'chart']]],
-  ['Comercial', [['comercial', 'Comercial e CRM', 'target']]],
+  ['Comercial', [['comercial', 'Comercial e CRM', 'target'], ['conteudos', 'Conteúdos', 'send']]],
   ['Gestão', [['administrativo', 'Administrativo', 'briefcase'], ['painel', 'Painel mensal', 'panel'], ['config', 'Configurações', 'gear']]],
 ];
 const TITULOS = Object.fromEntries(MENU.flatMap(([, it]) => it.map(([k, l]) => [k, l])));
 const ROTAS = {
-  inicio: P.inicio, agenda: P.agenda, operacional: (el, ctx) => P.quadro(el, ctx, 'operacional'), administrativo: (el, ctx) => P.quadro(el, ctx, 'administrativo'),
+  inicio: P.inicio, agenda: P.agenda, diagnostico: I.diagnostico, conteudos: I.conteudos, operacional: (el, ctx) => P.quadro(el, ctx, 'operacional'), administrativo: (el, ctx) => P.quadro(el, ctx, 'administrativo'),
   publicacoes: P.publicacoes, emails: P.emails, clientes: P.clientes, aniversarios: P.aniversarios,
   cobrancas: P.cobrancas, financeiro: P.financeiro, comercial: P.comercial, painel: P.painel, config: P.configuracoes,
 };
@@ -90,7 +91,7 @@ async function abrir(s) {
     me: s.membro, membros,
     nomeMembro: (id) => (membros.find((m) => m.user_id === id) || {}).nome || '',
     cfg: {},
-    recarregar: () => render(),
+    recarregar: () => { I.limparDiagnostico(); render(); },
     recarregarCfg: async () => { ctx.cfg = Object.fromEntries((await db.listar('configuracoes')).map((c) => [c.chave, c.valor])); },
     atualizarSino: () => atualizarSino(),
   };
@@ -135,6 +136,7 @@ async function render() {
     await ROTAS[nome](tmp, ctx, params);
     if (meu !== renderId) return;
     pg.replaceChildren(tmp);
+    I.painelArea(ctx, nome).then((d) => { if (d && meu === renderId) pg.prepend(d); }).catch(() => {});
   } catch (e) {
     if (meu === renderId) pg.innerHTML = `<section class="card"><div class="empty">Não foi possível carregar: ${esc(msgErro(e))}</div></section>`;
   }

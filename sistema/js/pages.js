@@ -5,6 +5,7 @@ import {
   esc, brl, hoje, addDias, addMeses, difDias, dataBR, mesAno, situacaoCobranca, prazoBadge,
   linkWhatsApp, telefoneWa, preencherModelo, icon, toast, copiar, formModal, msgErro,
 } from './util.js';
+import { calcCaixa, kpiCaixa, ajustarCaixa, comoFechar } from './insights.js';
 
 const SIT = [['a_fazer', 'A fazer'], ['em_andamento', 'Em andamento'], ['aguardando', 'Aguardando'], ['concluida', 'Concluída']];
 const TIPO = [['providencia', 'Providência'], ['prazo', 'Prazo processual'], ['audiencia', 'Audiência'], ['aguardando', 'Aguardando terceiros']];
@@ -26,6 +27,7 @@ async function tentar(fn, ok) { try { await fn(); if (ok) toast(ok); return true
 // INÍCIO
 // =====================================================================
 export async function inicio(el, ctx) {
+  const lanCx = await db.listar('lancamentos');
   const [tar, cob, cli, msgs, ems] = await Promise.all([
     db.listar('tarefas'), db.listar('cobrancas'), db.listar('clientes'),
     db.listar('mensagens_cobranca', { ordem: 'gerada_em', asc: false }), db.listar('emails'),
@@ -49,6 +51,7 @@ export async function inicio(el, ctx) {
   const prazos = [...vencidos, ...prox7].sort((a, b) => (a.prazo_final < b.prazo_final ? -1 : 1));
   el.innerHTML = `
   <div class="kpis">
+    ${kpiCaixa(calcCaixa(ctx.cfg, cob, lanCx))}
     <a class="kpi ${vencidos.length ? 'bad' : ''}" href="#/operacional"><div class="lbl">Prazos vencidos</div><div class="val">${vencidos.length}</div><div class="sub">${prox7.length} vencem nos próximos 7 dias</div></a>
     <a class="kpi ${pend.length ? 'warn' : ''}" href="#/inicio" data-act="ir-msgs"><div class="lbl">Cobranças para enviar</div><div class="val">${pend.length}</div><div class="sub">mensagens prontas no WhatsApp</div></a>
     <a class="kpi ${cobVenc.length ? 'bad' : ''}" href="#/cobrancas?f=vencidas"><div class="lbl">Em atraso</div><div class="val">${brl(soma(cobVenc))}</div><div class="sub">${cobVenc.length} parcela(s) vencida(s)</div></a>
@@ -457,12 +460,13 @@ export async function financeiro(el, ctx) {
   const prevS = saidas + soma(desp.filter((l) => !l.realizado));
   const cats = {};
   desp.forEach((d) => { cats[d.categoria || 'Sem categoria'] = (cats[d.categoria || 'Sem categoria'] || 0) + Number(d.valor); });
-  const [yy, mm] = mesFin.split('-').map(Number);
+  const cx = calcCaixa(ctx.cfg, cob, lan);
   el.innerHTML = `
   <div class="toolbar"><div class="seg"><button data-m="-1" aria-label="Mês anterior">‹</button><button class="on" style="min-width:110px">${mesAno(mesFin + '-01')}</button><button data-m="1" aria-label="Próximo mês">›</button></div>
-    <span class="small muted">Recebimentos das cobranças entram automaticamente. Na etapa 2, os lançamentos do Astrea também passam a vir sozinhos.</span>
-    <span class="sp"></span><button class="btn" data-act="novo" data-tipo="despesa">${icon('plus')} Despesa</button><button class="btn primary" data-act="novo" data-tipo="receita">${icon('plus')} Receita</button></div>
+    <span class="small muted">Recebimentos das cobranças entram automaticamente. Os lançamentos do Astrea vêm sozinhos todo dia.</span>
+    <span class="sp"></span><button class="btn" data-act="caixa">Ajustar saldo do caixa</button><button class="btn" data-act="novo" data-tipo="despesa">${icon('plus')} Despesa</button><button class="btn primary" data-act="novo" data-tipo="receita">${icon('plus')} Receita</button></div>
   <div class="kpis">
+    ${kpiCaixa(cx)}
     <div class="kpi ok"><div class="lbl">Entradas realizadas</div><div class="val">${brl(entradas)}</div><div class="sub">previsto no mês: ${brl(prevE)}</div></div>
     <div class="kpi bad"><div class="lbl">Saídas realizadas</div><div class="val">${brl(saidas)}</div><div class="sub">previsto no mês: ${brl(prevS)}</div></div>
     <div class="kpi ${entradas - saidas < 0 ? 'bad' : 'ok'}"><div class="lbl">Resultado realizado</div><div class="val">${brl(entradas - saidas)}</div><div class="sub">previsto: ${brl(prevE - prevS)}</div></div>
@@ -479,13 +483,13 @@ export async function financeiro(el, ctx) {
   <div id="qfin"></div>`;
   el.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { const x = addMeses(`${mesFin}-01`, Number(b.dataset.m)); mesFin = x.slice(0, 7); financeiro(el, ctx); }));
   el.onclick = async (e) => {
+    if (e.target.closest('[data-act=caixa]')) { if (await ajustarCaixa(ctx, cx)) ctx.recarregar(); return; }
     const b = e.target.closest('[data-act=novo]');
     if (b) { if (await editarLancamento(ctx, { tipo: b.dataset.tipo, data: mesFin === h.slice(0, 7) ? h : `${mesFin}-01` }, cli)) financeiro(el, ctx); return; }
     const tr = e.target.closest('tr[data-id]');
     if (tr && await editarLancamento(ctx, lan.find((l) => l.id === tr.dataset.id), cli)) financeiro(el, ctx);
   };
   await quadro(el.querySelector('#qfin'), ctx, 'financeiro', { titulo: 'Tarefas do financeiro', embutido: true });
-  void yy; void mm;
 }
 
 async function editarLancamento(ctx, l, cli) {
@@ -528,11 +532,13 @@ export async function comercial(el, ctx) {
     return `<div class="col"><h3>${lb} <span class="n">${it.length}</span></h3><div class="cards">${it.map((l) => `
       <div class="tcard" data-id="${l.id}" tabindex="0"><div class="tt">${esc(l.nome)}</div>
       <div class="ds">${esc([l.area, l.origem].filter(Boolean).join(' · '))}</div>
-      <div class="ft">${l.valor_estimado ? `<span class="badge acc">${brl(l.valor_estimado)}</span>` : ''}${l.proximo_contato && !['fechado', 'perdido'].includes(k) ? `<span class="badge ${l.proximo_contato < h ? 'bad' : l.proximo_contato === h ? 'warn' : 'info'}">Retorno ${dataBR(l.proximo_contato)}</span>` : ''}${l.cliente_id ? '<span class="badge ok">virou cliente</span>' : ''}</div></div>`).join('')}</div></div>`;
+      <div class="ft">${l.valor_estimado ? `<span class="badge acc">${brl(l.valor_estimado)}</span>` : ''}${l.proximo_contato && !['fechado', 'perdido'].includes(k) ? `<span class="badge ${l.proximo_contato < h ? 'bad' : l.proximo_contato === h ? 'warn' : 'info'}">Retorno ${dataBR(l.proximo_contato)}</span>` : ''}${l.cliente_id ? '<span class="badge ok">virou cliente</span>' : ''}</div>${k === 'fechado' ? '' : `<button class="btn sm" data-act="fechar" data-id="${l.id}">${icon('bulb')} Como fechar</button>`}</div>`).join('')}</div></div>`;
   }).join('')}</div>
   <div id="qcom"></div>`;
   el.onclick = async (e) => {
     if (e.target.closest('[data-act=novo]')) { if (await editarLead(ctx, {}, cli)) comercial(el, ctx); return; }
+    const cf = e.target.closest('[data-act=fechar]');
+    if (cf) { comoFechar(leads.find((l) => l.id === cf.dataset.id), ctx, () => ctx.recarregar()); return; }
     const c = e.target.closest('.pipe .tcard');
     if (c && await editarLead(ctx, leads.find((l) => l.id === c.dataset.id), cli)) comercial(el, ctx);
   };
@@ -552,6 +558,7 @@ async function editarLead(ctx, l, cli) {
       { name: 'area', label: 'Área / assunto' },
       { name: 'etapa', label: 'Etapa', type: 'select', options: ETAPA },
       { name: 'valor_estimado', label: 'Honorários estimados (R$)', type: 'money' },
+      { name: 'ultimo_contato', label: 'Último contato', type: 'date' },
       { name: 'proximo_contato', label: 'Próximo contato', type: 'date' },
       { name: 'responsavel', label: 'Responsável', type: 'select', options: optsMembros(ctx) },
       { name: 'observacoes', label: 'Observações', type: 'textarea', full: true },
